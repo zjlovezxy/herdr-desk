@@ -27,13 +27,13 @@ export interface ChatMessage {
 }
 
 export interface ConnectionInfo {
-  mode: string;
   hcInstalled: boolean;
+  hcPath?: string;
   hcVersion?: string;
   herdrInstalled: boolean;
   serverRunning: boolean;
   serverPid?: number;
-  message?: string;
+  error?: string;
 }
 
 export interface DiffFile {
@@ -131,7 +131,7 @@ export const Desk = {
   close: bind<[], void>("Desk.Close", () => []),
   /** GetConversation returns the parsed conversational timeline and live facts for one agent. */
   getConversation: bind<[string], AgentConversation>("Desk.GetConversation", (address: string) => [address]),
-  /** GetSnapshot returns the current connection state, all agents, machines, and templates. */
+  /** GetSnapshot returns the current connection state, all live/finished terminals, machines, and templates. */
   getSnapshot: bind<[], Snapshot>("Desk.GetSnapshot", () => []),
   /** GetWorkspaceDiff returns git diff changes in the selected agent's working directory. */
   getWorkspaceDiff: bind<[string], DiffResult>("Desk.GetWorkspaceDiff", (address: string) => [address]),
@@ -139,18 +139,20 @@ export const Desk = {
   interruptAgent: bind<[string], void>("Desk.InterruptAgent", (address: string) => [address]),
   /** KillAgent terminates a running agent (`hc kill`). */
   killAgent: bind<[string], void>("Desk.KillAgent", (address: string) => [address]),
-  /** LaunchAgent spawns a new coding agent in the background (`hc run --bg`). */
+  /** LaunchAgent spawns a new coding agent or terminal in the background (`hc run --bg`). */
   launchAgent: bind<[LaunchRequest], Terminal>("Desk.LaunchAgent", (req: LaunchRequest) => [req]),
   /** PickAndPutFile opens a native file picker and uploads the selected file beside the agent via `hc put`. */
   pickAndPutFile: bind<[string], string>("Desk.PickAndPutFile", (address: string) => [address]),
+  /** RefreshBinary re-scans PATH and standard install directories for `hc`. */
+  refreshBinary: bind<[], void>("Desk.RefreshBinary", () => []),
   /** RemoveAgent removes a finished agent from the list (`hc rm`). */
   removeAgent: bind<[string], void>("Desk.RemoveAgent", (address: string) => [address]),
   /** RespondBlocked approves or denies a blocked permission/question prompt on an agent. */
   respondBlocked: bind<[string, boolean, string], void>("Desk.RespondBlocked", (address: string, approve: boolean, note: string) => [address, approve, note]),
   /** SendMessage sends a conversational message to an agent via `hc send`. */
   sendMessage: bind<[string, string], void>("Desk.SendMessage", (address: string, text: string) => [address, text]),
-  /** SetMode switches between "live" (real hc) and "demo" mode. */
-  setMode: bind<[string], void>("Desk.SetMode", (mode: string) => [mode]),
+  /** StartServer starts the local `hc` core daemon (`hc server start`). */
+  startServer: bind<[], void>("Desk.StartServer", () => []),
 } as const;
 
 // ---- Events ----

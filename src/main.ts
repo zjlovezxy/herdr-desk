@@ -101,7 +101,8 @@ function scrollTimelineToBottom() {
 
 function renderTitlebar(): string {
   const conn = state.snapshot?.connection;
-  const isLive = conn?.mode === "live";
+  const installed = conn?.hcInstalled ?? false;
+  const running = conn?.serverRunning ?? false;
 
   return `
     <header class="titlebar">
@@ -111,11 +112,11 @@ function renderTitlebar(): string {
         </span>
         <button
           type="button"
-          class="mode-pill ${isLive ? "is-live" : "is-demo"}"
-          id="btn-toggle-mode"
-          title="点击在实时 hc 模式与演示模式间切换"
+          class="mode-pill ${running ? "is-live" : "is-demo"}"
+          id="btn-hc-status"
+          title="${installed ? (running ? "点击刷新状态" : "点击启动 hc server") : "点击重新检测 hc"}"
         >
-          <span>${isLive ? `Live · ${escapeHtml(conn?.hcVersion || "hc")}` : "Demo"}</span>
+          <span>${installed ? (running ? escapeHtml(conn?.hcVersion || "hc · 已连接") : "hc · 未启动（点击启动）") : "未检测到 hc"}</span>
         </button>
       </div>
       <div class="titlebar-right">
@@ -164,17 +165,35 @@ function render() {
 }
 
 function bindEvents() {
-  // Titlebar actions
-  document.querySelector("#btn-toggle-mode")?.addEventListener("click", async () => {
-    const nextMode = state.snapshot?.connection.mode === "live" ? "demo" : "live";
+  // Titlebar & hc connection actions
+  const handleStartServer = async () => {
     try {
-      await Desk.setMode(nextMode);
+      await Desk.startServer();
       await refreshSnapshot();
-      showToast(nextMode === "live" ? "已切换到本地实时 hc (herdr-core) 模式" : "已切换到演示模式");
+      showToast("herdr-core 服务已启动");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     }
+  };
+
+  const handleRefreshHC = async () => {
+    await Desk.refreshBinary();
+    await refreshSnapshot();
+  };
+
+  document.querySelector("#btn-hc-status")?.addEventListener("click", () => {
+    const conn = state.snapshot?.connection;
+    if (!conn?.hcInstalled) {
+      void handleRefreshHC();
+    } else if (!conn.serverRunning) {
+      void handleStartServer();
+    } else {
+      void refreshSnapshot();
+    }
   });
+
+  document.querySelector("#btn-refresh-hc")?.addEventListener("click", () => void handleRefreshHC());
+  document.querySelector("#btn-start-server")?.addEventListener("click", () => void handleStartServer());
 
   document.querySelector("#btn-cycle-theme")?.addEventListener("click", () => {
     state.theme =

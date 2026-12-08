@@ -29,7 +29,17 @@ func (d *Desk) Close() {
 	}
 }
 
-// GetSnapshot returns the current connection state, all agents, machines, and templates.
+// StartServer starts the local `hc` core daemon (`hc server start`).
+func (d *Desk) StartServer() error {
+	return d.client.StartServer()
+}
+
+// RefreshBinary re-scans PATH and standard install directories for `hc`.
+func (d *Desk) RefreshBinary() {
+	d.client.RefreshBinary()
+}
+
+// GetSnapshot returns the current connection state, all live/finished terminals, machines, and templates.
 func (d *Desk) GetSnapshot() (herdr.Snapshot, error) {
 	return d.client.Snapshot()
 }
@@ -54,7 +64,7 @@ func (d *Desk) InterruptAgent(address string) error {
 	return d.client.Interrupt(address)
 }
 
-// LaunchAgent spawns a new coding agent in the background (`hc run --bg`).
+// LaunchAgent spawns a new coding agent or terminal in the background (`hc run --bg`).
 func (d *Desk) LaunchAgent(req herdr.LaunchRequest) (herdr.Terminal, error) {
 	return d.client.Launch(req)
 }
@@ -67,11 +77,6 @@ func (d *Desk) KillAgent(address string) error {
 // RemoveAgent removes a finished agent from the list (`hc rm`).
 func (d *Desk) RemoveAgent(address string) error {
 	return d.client.Remove(address)
-}
-
-// SetMode switches between "live" (real hc) and "demo" mode.
-func (d *Desk) SetMode(mode string) error {
-	return d.client.SetMode(mode)
 }
 
 // PickAndPutFile opens a native file picker and uploads the selected file beside the agent via `hc put`.

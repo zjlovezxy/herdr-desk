@@ -10,19 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Client manages communication with `hc` (herdr-core) and falls back cleanly
-// to DemoStore when `hc` is unavailable or when Demo Mode is selected.
+// Client communicates directly with the local `hc` (herdr-core) binary and daemon.
 type Client struct {
 	mu           sync.Mutex
 	hcBin        string
 	herdrBin     string
-	demoMode     bool
-	demo         *DemoStore
 	sentHistory  map[string][]ChatMessage
 	onEvent      func(StreamEvent)
 	cancelEvents context.CancelFunc
@@ -34,12 +32,10 @@ func NewClient(onEvent func(StreamEvent)) *Client {
 	c := &Client{
 		hcBin:       hcBin,
 		herdrBin:    herdrBin,
-		demoMode:    hcBin == "",
 		sentHistory: make(map[string][]ChatMessage),
 		onEvent:     onEvent,
 	}
-	c.demo = NewDemoStore(onEvent)
-	if !c.demoMode {
+	if c.hcBin != "" {
 		c.startEventWatcher()
 	}
 	return c
@@ -55,27 +51,33 @@ func (c *Client) Close() {
 	}
 }
 
-func (c *Client) SetMode(mode string) error {
+// RefreshBinary re-scans PATH and standard install locations for `hc` and `herdr`.
+func (c *Client) RefreshBinary() {
+	hcBin := findBinary("hc")
+	herdrBin := findBinary("herdr")
 	c.mu.Lock()
-	if mode == "live" && c.hcBin == "" {
-		c.hcBin = findBinary("hc")
-		if c.hcBin == "" {
-			c.mu.Unlock()
-			return errors.New("未找到 hc (herdr-core) 命令，请先安装：curl -fsSL https://releases.herdr.dev/core/install.sh | sh")
-		}
-	}
-	c.demoMode = (mode != "live")
-	shouldWatch := !c.demoMode && c.cancelEvents == nil
-	cancel := c.cancelEvents
-	if c.demoMode {
-		c.cancelEvents = nil
-	}
+	c.hcBin = hcBin
+	c.herdrBin = herdrBin
+	needWatch := c.hcBin != "" && c.cancelEvents == nil
 	c.mu.Unlock()
-
-	if c.demoMode && cancel != nil {
-		cancel()
+	if needWatch {
+		c.startEventWatcher()
 	}
-	if shouldWatch {
+	if c.onEvent != nil {
+		c.onEvent(StreamEvent{Type: "snapshot"})
+	}
+}
+
+// StartServer ensures the local `hc` core daemon is running.
+func (c *Client) StartServer() error {
+	c.RefreshBinary()
+	if _, err := c.runHC("server", "start"); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	needWatch := c.hcBin != "" && c.cancelEvents == nil
+	c.mu.Unlock()
+	if needWatch {
 		c.startEventWatcher()
 	}
 	if c.onEvent != nil {
@@ -86,27 +88,37 @@ func (c *Client) SetMode(mode string) error {
 
 func (c *Client) Snapshot() (Snapshot, error) {
 	c.mu.Lock()
-	demoMode := c.demoMode
 	hcBin := c.hcBin
 	herdrBin := c.herdrBin
 	c.mu.Unlock()
 
-	if demoMode {
-		snap := c.demo.Snapshot()
-		snap.Connection.HCInstalled = hcBin != ""
-		snap.Connection.HerdrInstalled = herdrBin != ""
-		return snap, nil
+	if hcBin == "" {
+		hcBin = findBinary("hc")
+		herdrBin = findBinary("herdr")
+		c.mu.Lock()
+		c.hcBin = hcBin
+		c.herdrBin = herdrBin
+		needWatch := hcBin != "" && c.cancelEvents == nil
+		c.mu.Unlock()
+		if needWatch {
+			c.startEventWatcher()
+		}
 	}
 
 	conn := ConnectionInfo{
-		Mode:           "live",
-		HCInstalled:    true,
+		HCInstalled:    hcBin != "",
+		HCPath:         hcBin,
 		HerdrInstalled: herdrBin != "",
+	}
+	if hcBin == "" {
+		conn.Error = "未在 PATH 或默认目录找到 hc (herdr-core) 可执行文件"
+		return Snapshot{Connection: conn}, nil
 	}
 
 	if ver, err := c.runHC("--version"); err == nil {
 		conn.HCVersion = strings.TrimSpace(ver)
 	}
+
 	if statusOut, err := c.runHC("server", "status", "--json"); err == nil {
 		var st struct {
 			Running bool `json:"running"`
@@ -120,11 +132,15 @@ func (c *Client) Snapshot() (Snapshot, error) {
 		}
 	}
 
-	terminals, err := c.listTerminalsLive()
+	terminals, machines, err := c.listTerminalsAndMachinesLive()
 	if err != nil {
-		conn.Message = fmt.Sprintf("连接 hc 失败：%v", err)
+		conn.Error = err.Error()
+	} else {
+		conn.ServerRunning = true
 	}
-	machines := c.listMachinesLive()
+	if len(machines) == 0 {
+		machines = c.listMachinesLive()
+	}
 	templates := c.listTemplatesLive()
 
 	return Snapshot{
@@ -136,14 +152,6 @@ func (c *Client) Snapshot() (Snapshot, error) {
 }
 
 func (c *Client) Conversation(addr string) (AgentConversation, error) {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-
-	if demoMode {
-		return c.demo.Conversation(addr)
-	}
-
 	rawTerm, err := c.runHC("get", addr, "--json")
 	if err != nil {
 		return AgentConversation{}, err
@@ -154,14 +162,14 @@ func (c *Client) Conversation(addr string) (AgentConversation, error) {
 	}
 	enrichTerminal(&term)
 
-	screenOut, _ := c.runHC("read", addr, "--lines", "400")
+	screenText := c.readTerminalText(addr, 400)
 	c.mu.Lock()
 	sent := append([]ChatMessage(nil), c.sentHistory[addr]...)
 	c.mu.Unlock()
 
-	messages := ParseScreenToMessages(addr, screenOut, sent, term.Status)
+	messages := ParseScreenToMessages(addr, screenText, sent, term.Status)
 
-	allTerms, _ := c.listTerminalsLive()
+	allTerms, _, _ := c.listTerminalsAndMachinesLive()
 	var children []Terminal
 	for _, t := range allTerms {
 		if t.Parent == addr {
@@ -172,22 +180,30 @@ func (c *Client) Conversation(addr string) (AgentConversation, error) {
 	return AgentConversation{
 		Terminal:  term,
 		Messages:  messages,
-		RawOutput: StripANSI(screenOut),
+		RawOutput: StripANSI(screenText),
 		Children:  children,
 	}, nil
+}
+
+func (c *Client) readTerminalText(addr string, lines int) string {
+	out, err := c.runHC("read", addr, "--lines", fmt.Sprintf("%d", lines), "--json")
+	if err == nil {
+		var res struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal([]byte(out), &res) == nil {
+			return res.Text
+		}
+		return out
+	}
+	plain, _ := c.runHC("read", addr, "--lines", fmt.Sprintf("%d", lines))
+	return plain
 }
 
 func (c *Client) Send(addr, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return errors.New("消息不能为空")
-	}
-
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.Send(addr, text)
 	}
 
 	if _, err := c.runHC("send", addr, text); err != nil {
@@ -209,13 +225,6 @@ func (c *Client) Send(addr, text string) error {
 }
 
 func (c *Client) RespondBlocked(addr string, approve bool, note string) error {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.RespondBlocked(addr, approve, note)
-	}
-
 	if strings.TrimSpace(note) != "" {
 		return c.Send(addr, strings.TrimSpace(note))
 	}
@@ -234,12 +243,6 @@ func (c *Client) RespondBlocked(addr string, approve bool, note string) error {
 }
 
 func (c *Client) Interrupt(addr string) error {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.Interrupt(addr)
-	}
 	_, err := c.runHC("interrupt", addr)
 	if err == nil && c.onEvent != nil {
 		c.onEvent(StreamEvent{Type: "terminal_updated", Address: addr})
@@ -248,14 +251,6 @@ func (c *Client) Interrupt(addr string) error {
 }
 
 func (c *Client) Launch(req LaunchRequest) (Terminal, error) {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-
-	if demoMode {
-		return c.demo.Launch(req)
-	}
-
 	args := []string{"run", "--bg", "--json"}
 	if req.KeepAlive {
 		args = append(args, "--keep")
@@ -268,6 +263,9 @@ func (c *Client) Launch(req LaunchRequest) (Terminal, error) {
 	}
 	if strings.TrimSpace(req.Machine) != "" && req.Machine != "local" {
 		args = append(args, "--on", strings.TrimSpace(req.Machine))
+	}
+	if strings.TrimSpace(req.ParentAddr) != "" {
+		args = append(args, "--parent", strings.TrimSpace(req.ParentAddr))
 	}
 
 	if strings.TrimSpace(req.Template) != "" {
@@ -306,12 +304,6 @@ func (c *Client) Launch(req LaunchRequest) (Terminal, error) {
 }
 
 func (c *Client) Kill(addr string) error {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.Kill(addr)
-	}
 	_, err := c.runHC("kill", addr)
 	if err == nil && c.onEvent != nil {
 		c.onEvent(StreamEvent{Type: "snapshot", Address: addr})
@@ -320,12 +312,6 @@ func (c *Client) Kill(addr string) error {
 }
 
 func (c *Client) Remove(addr string) error {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.Remove(addr)
-	}
 	_, err := c.runHC("rm", addr)
 	if err == nil && c.onEvent != nil {
 		c.onEvent(StreamEvent{Type: "snapshot"})
@@ -334,23 +320,11 @@ func (c *Client) Remove(addr string) error {
 }
 
 func (c *Client) PutFile(addr, filePath string) (string, error) {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return fmt.Sprintf("（演示模式）已附加文件 %s 到 %s", filepath.Base(filePath), addr), nil
-	}
 	out, err := c.runHC("put", addr, filePath)
 	return strings.TrimSpace(out), err
 }
 
 func (c *Client) AddMachine(req AddMachineRequest) error {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.AddMachine(req)
-	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		return errors.New("主机名称不能为空")
@@ -371,12 +345,6 @@ func (c *Client) AddMachine(req AddMachineRequest) error {
 }
 
 func (c *Client) WorkspaceDiff(addr string) (DiffResult, error) {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.WorkspaceDiff(addr)
-	}
 	rawTerm, err := c.runHC("get", addr, "--json")
 	if err != nil {
 		return DiffResult{}, err
@@ -391,7 +359,7 @@ func (c *Client) WorkspaceDiff(addr string) (DiffResult, error) {
 		cwd = term.Cwd
 	}
 	if cwd == "" {
-		return DiffResult{Message: "该智能体没有工作目录信息"}, nil
+		return DiffResult{Message: "该终端没有工作目录信息"}, nil
 	}
 
 	execBase := []string{"exec"}
@@ -412,28 +380,44 @@ func (c *Client) WorkspaceDiff(addr string) (DiffResult, error) {
 	}, nil
 }
 
-func (c *Client) listTerminalsLive() ([]Terminal, error) {
+func (c *Client) listTerminalsAndMachinesLive() ([]Terminal, []Machine, error) {
 	out, err := c.runHC("ls", "--all", "--json")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var wrapper struct {
 		Terminals []Terminal `json:"terminals"`
+		Machines  []struct {
+			Name   string `json:"name"`
+			Target string `json:"target"`
+			State  string `json:"state"`
+			Line   string `json:"line"`
+		} `json:"machines"`
 	}
 	if err := json.Unmarshal([]byte(out), &wrapper); err == nil && wrapper.Terminals != nil {
 		for i := range wrapper.Terminals {
 			enrichTerminal(&wrapper.Terminals[i])
 		}
-		return wrapper.Terminals, nil
+		machines := []Machine{{Name: "local", Host: "localhost", Connected: true, Local: true}}
+		for _, m := range wrapper.Machines {
+			connected := m.State == "connected" || m.Line == "connected" || m.Line == "up" || m.State == ""
+			machines = append(machines, Machine{
+				Name:      m.Name,
+				Host:      m.Target,
+				Connected: connected,
+				Local:     false,
+			})
+		}
+		return wrapper.Terminals, machines, nil
 	}
 	var direct []Terminal
 	if err := json.Unmarshal([]byte(out), &direct); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range direct {
 		enrichTerminal(&direct[i])
 	}
-	return direct, nil
+	return direct, []Machine{{Name: "local", Host: "localhost", Connected: true, Local: true}}, nil
 }
 
 func (c *Client) listMachinesLive() []Machine {
@@ -445,15 +429,20 @@ func (c *Client) listMachinesLive() []Machine {
 	var wrapper struct {
 		Machines []struct {
 			Name      string `json:"name"`
+			Target    string `json:"target"`
 			Host      string `json:"host"`
 			Connected bool   `json:"connected"`
 		} `json:"machines"`
 	}
 	if json.Unmarshal([]byte(out), &wrapper) == nil {
 		for _, m := range wrapper.Machines {
+			host := m.Target
+			if host == "" {
+				host = m.Host
+			}
 			machines = append(machines, Machine{
 				Name:      m.Name,
-				Host:      m.Host,
+				Host:      host,
 				Connected: m.Connected,
 				Local:     false,
 			})
@@ -571,13 +560,28 @@ func findBinary(name string) string {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	candidates := []string{
-		filepath.Join(home, ".local", "bin", name),
-		filepath.Join(home, ".cargo", "bin", name),
-		"/opt/homebrew/bin/" + name,
-		"/usr/local/bin/" + name,
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		localAppData := os.Getenv("LOCALAPPDATA")
+		candidates = []string{
+			filepath.Join(localAppData, "Programs", "herdr-core", name+".exe"),
+			filepath.Join(localAppData, "Programs", "herdr-app", name+".exe"),
+			filepath.Join(localAppData, "herdr-core", name+".exe"),
+			filepath.Join(home, ".local", "bin", name+".exe"),
+			filepath.Join(home, ".cargo", "bin", name+".exe"),
+		}
+	} else {
+		candidates = []string{
+			filepath.Join(home, ".local", "bin", name),
+			filepath.Join(home, ".cargo", "bin", name),
+			"/opt/homebrew/bin/" + name,
+			"/usr/local/bin/" + name,
+		}
 	}
 	for _, p := range candidates {
+		if p == "" {
+			continue
+		}
 		if info, err := os.Stat(p); err == nil && !info.IsDir() {
 			return p
 		}

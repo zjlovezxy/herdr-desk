@@ -114,13 +114,13 @@ export function renderInspector(): string {
 
       <section class="inspector-card">
         <div class="inspector-card-title">
-          <span>主机 (${snap.connection.mode === "live" ? "LIVE" : "DEMO"})</span>
+          <span>主机 (${snap.connection.hcInstalled ? (snap.connection.serverRunning ? "已连接" : "未启动") : "未安装 hc"})</span>
           <button type="button" class="copy-code-btn" id="btn-open-machine-modal">+ 添加主机</button>
         </div>
         ${machinesHtml}
         ${
-          snap.connection.message
-            ? `<div class="preset-desc" style="margin-top:4px;line-height:1.45;">${escapeHtml(snap.connection.message)}</div>`
+          snap.connection.error
+            ? `<div class="preset-desc" style="margin-top:4px;line-height:1.45;color:var(--destructive);">${escapeHtml(snap.connection.error)}</div>`
             : ""
         }
       </section>

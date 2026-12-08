@@ -42,7 +42,7 @@ type Template struct {
 	Command     string `json:"command,omitempty"`
 }
 
-// Machine represents a local or remote SSH machine from `hc machine ls --json`.
+// Machine represents a local or remote SSH machine from `hc ls --json` / `hc machine ls --json`.
 type Machine struct {
 	Name      string `json:"name"`
 	Host      string `json:"host,omitempty"`
@@ -81,15 +81,15 @@ type LaunchRequest struct {
 	KeepAlive  bool   `json:"keepAlive"`
 }
 
-// ConnectionInfo reports whether live `hc` / `herdr` is available or if Demo Mode is active.
+// ConnectionInfo reports the real status of `hc` (herdr-core) on this machine.
 type ConnectionInfo struct {
-	Mode           string `json:"mode"` // live, demo
 	HCInstalled    bool   `json:"hcInstalled"`
+	HCPath         string `json:"hcPath,omitempty"`
 	HCVersion      string `json:"hcVersion,omitempty"`
 	HerdrInstalled bool   `json:"herdrInstalled"`
 	ServerRunning  bool   `json:"serverRunning"`
 	ServerPID      int    `json:"serverPid,omitempty"`
-	Message        string `json:"message,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // Snapshot is the full state delivered to the frontend on load or refresh.

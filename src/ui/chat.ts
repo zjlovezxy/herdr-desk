@@ -13,13 +13,54 @@ export function renderChatPane(): string {
   const snap = state.snapshot;
   const conv = state.conversation;
 
+  if (snap && !snap.connection.hcInstalled) {
+    return `
+      <main class="chat-pane">
+        <div class="chat-empty" style="max-width:520px;text-align:left;align-items:flex-start;">
+          <h2>未检测到 hc (herdr-core)</h2>
+          <p>Herdr Desk 是基于 <code>herdr-core</code> 的对话式桌面客户端，请先在本机安装 <code>hc</code>：</p>
+          <div class="code-block" style="width:100%;">
+            <div class="code-block-header">
+              <span>macOS / Linux</span>
+              <button class="copy-code-btn" type="button" data-copy="${encodeURIComponent("curl -fsSL https://releases.herdr.dev/core/install.sh | sh")}">复制</button>
+            </div>
+            <pre><code>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</code></pre>
+          </div>
+          <div class="code-block" style="width:100%;">
+            <div class="code-block-header">
+              <span>Windows (PowerShell)</span>
+              <button class="copy-code-btn" type="button" data-copy="${encodeURIComponent('powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"')}">复制</button>
+            </div>
+            <pre><code>powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"</code></pre>
+          </div>
+          <button type="button" class="primary-btn" id="btn-refresh-hc">重新检测 hc</button>
+        </div>
+      </main>
+    `;
+  }
+
+  if (snap && !snap.connection.serverRunning && snap.terminals.length === 0) {
+    return `
+      <main class="chat-pane">
+        <div class="chat-empty">
+          <h2>herdr-core 服务未启动</h2>
+          <p>${escapeHtml(snap.connection.error || "点击下方按钮启动本地 hc 服务，或直接新建智能体自动拉起。")}</p>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="primary-btn" id="btn-start-server">启动 hc server</button>
+            <button type="button" class="btn-outline" id="btn-empty-new">+ 新建对话</button>
+          </div>
+        </div>
+      </main>
+    `;
+  }
+
   if (!snap || !conv) {
     return `
       <main class="chat-pane">
         <div class="chat-empty">
-          <h2>选择一个智能体开始对话</h2>
-          <p>Herdr Desk 将 <code>herdr-core</code> 后台智能体呈现为清晰的多轮对话流，无需在终端窗格之间来回切换。</p>
-          <button type="button" class="primary-btn" id="btn-empty-new">+ 启动新智能体</button>
+          <h2>暂无选中的 Herdr 对话</h2>
+          <p>在左侧选择运行中的智能体，或点击下方按钮启动新的智能体 / 终端会话。</p>
+          <button type="button" class="primary-btn" id="btn-empty-new">+ 启动新对话</button>
         </div>
       </main>
     `;
