@@ -5,7 +5,6 @@ import {
   type AgentConversation,
   type DiffResult,
   type LaunchRequest,
-  type ModelPreset,
   type Snapshot,
   type Terminal,
 } from "./mygo";
@@ -16,15 +15,15 @@ export interface AppState {
   conversation: AgentConversation | null;
   diffResult: DiffResult | null;
   diffLoading: boolean;
-  inspectorTab: "orchestration" | "diff" | "presets";
-  editingPresetId: string | null;
+  sidebarSort: "priority" | "grouped";
+  inspectorTab: "orchestration" | "diff";
+  seenDoneTurn: Record<string, number>;
   searchQuery: string;
   showInspector: boolean;
   showRawDrawer: boolean;
   showNewModal: boolean;
   showMachineModal: boolean;
   modalParentAddr: string;
-  modalPresetId: string;
   theme: "system" | "dark" | "light";
   sending: boolean;
   toast: { message: string; isError: boolean } | null;
@@ -36,23 +35,35 @@ export const state: AppState = {
   conversation: null,
   diffResult: null,
   diffLoading: false,
+  sidebarSort: "priority",
   inspectorTab: "orchestration",
-  editingPresetId: null,
+  seenDoneTurn: {},
   searchQuery: "",
   showInspector: true,
   showRawDrawer: false,
   showNewModal: false,
   showMachineModal: false,
   modalParentAddr: "",
-  modalPresetId: "deepseek-4.1-flash",
   theme: "system",
   sending: false,
   toast: null,
 };
 
+// Marks a `done` agent as seen when the user opens its conversation (matching herdr-app behavior).
+export function markAgentSeen(t: Terminal | null | undefined) {
+  if (!t) return;
+  if (t.status?.state === "done") {
+    state.seenDoneTurn[t.address] = t.turn;
+  }
+}
+
 export function effectiveState(t: Terminal): string {
   if (t.state === "finished") return "finished";
-  return t.status?.state || "idle";
+  const raw = t.status?.state || "idle";
+  if (raw === "done" && state.seenDoneTurn[t.address] === t.turn) {
+    return "idle";
+  }
+  return raw;
 }
 
 export function statusLabel(t: Terminal): string {
@@ -60,35 +71,50 @@ export function statusLabel(t: Terminal): string {
   switch (s) {
     case "working":
       return t.status?.progress !== undefined
-        ? `运行中 ${t.status.progress}%`
-        : "运行中";
+        ? `Working · ${t.status.progress}%`
+        : "Working";
     case "blocked":
-      if (t.status?.kind === "permission") return "等待权限确认";
-      if (t.status?.kind === "question") return "等待你的回答";
-      if (t.status?.kind === "auth") return "等待认证";
-      return "需要你处理";
+      if (t.status?.kind === "permission") return "Needs you · Permission";
+      if (t.status?.kind === "question") return "Needs you · Question";
+      if (t.status?.kind === "auth") return "Needs you · Auth";
+      return "Needs you";
     case "done":
-      return "已完成";
+      return "Done";
     case "error":
-      return "异常";
+      return "Needs you · Error";
     case "finished":
-      return "已结束";
+      return "Finished";
     default:
-      return "空闲就绪";
+      return "Idle";
   }
 }
 
-export function displayName(t: Terminal): string {
-  return t.name || t.address;
+// Strips spinner/status glyphs from agent titles (matching herdr-app agents mod).
+export function cleanTitle(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/^(?:\[\s*[!.]\s*\]\s*|[✦⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✋⏳]\s*[-–—]?\s*)+/u, "")
+    .trim();
 }
 
-export function presetLabelFor(t: Terminal, presets: ModelPreset[]): string {
-  const id = t.model_preset || t.labels?.model || "";
-  const match = presets.find((p) => p.id === id || p.model === id);
-  if (match) return match.name;
-  if (id) return id;
+export function displayName(t: Terminal): string {
+  return t.name || cleanTitle(t.title) || t.address;
+}
+
+export function programLabel(t: Terminal): string {
+  if (t.status?.app) return t.status.app;
   if (t.argv && t.argv.length > 0) return t.argv[0];
-  return "herdr agent";
+  return "shell";
+}
+
+export function formatDuration(ms?: number): string {
+  if (!ms) return "";
+  const diff = Math.max(0, Date.now() - ms);
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return "<1m";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
 export function formatTime(ms?: number): string {
@@ -105,6 +131,5 @@ export function escapeHtml(str: string): string {
     .replace(/"/g, "&quot;");
 }
 
-// Re-export Desk & events for UI modules
 export { Desk, events };
 export type { AddMachineRequest, LaunchRequest };

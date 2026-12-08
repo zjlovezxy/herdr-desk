@@ -2,9 +2,9 @@ package herdr
 
 // Status mirrors herdr-core's OSC 7501 status report.
 type Status struct {
-	State    string `json:"state"` // idle, working, done, blocked, error
-	Kind     string `json:"kind,omitempty"` // permission, question, auth
-	Progress *int   `json:"progress,omitempty"`
+	State    string `json:"state"`              // idle, working, done, blocked, error
+	Kind     string `json:"kind,omitempty"`     // permission, question, auth
+	Progress *int   `json:"progress,omitempty"` // 0..100
 	App      string `json:"app,omitempty"`
 	Title    string `json:"title,omitempty"`
 	Msg      string `json:"msg,omitempty"`
@@ -12,28 +12,27 @@ type Status struct {
 
 // Terminal mirrors herdr-core's public Terminal record from `hc ls --json` / `hc get --json`.
 type Terminal struct {
-	Address     string            `json:"address"`
-	Name        string            `json:"name,omitempty"`
-	Labels      map[string]string `json:"labels,omitempty"`
-	Argv        []string          `json:"argv,omitempty"`
-	Cwd         string            `json:"cwd"`
-	LastCwd     string            `json:"last_cwd,omitempty"`
-	Keep        bool              `json:"keep"`
-	State       string            `json:"state"` // live, finished
-	PID         *int              `json:"pid,omitempty"`
-	ExitCode    *int              `json:"exit_code,omitempty"`
-	Reason      string            `json:"reason,omitempty"`
-	CreatedMs   int64             `json:"created_ms"`
-	FinishedMs  *int64            `json:"finished_ms,omitempty"`
-	Status      *Status           `json:"status,omitempty"`
-	StatusMs    *int64            `json:"status_ms,omitempty"`
-	Turn        uint64            `json:"turn"`
-	Title       string            `json:"title,omitempty"`
-	Parent      string            `json:"parent,omitempty"`
-	News        uint64            `json:"news"`
-	Seen        uint64            `json:"seen"`
-	Machine     string            `json:"machine,omitempty"`
-	ModelPreset string            `json:"model_preset,omitempty"`
+	Address    string            `json:"address"`
+	Name       string            `json:"name,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	Argv       []string          `json:"argv,omitempty"`
+	Cwd        string            `json:"cwd"`
+	LastCwd    string            `json:"last_cwd,omitempty"`
+	Keep       bool              `json:"keep"`
+	State      string            `json:"state"` // live, finished
+	PID        *int              `json:"pid,omitempty"`
+	ExitCode   *int              `json:"exit_code,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	CreatedMs  int64             `json:"created_ms"`
+	FinishedMs *int64            `json:"finished_ms,omitempty"`
+	Status     *Status           `json:"status,omitempty"`
+	StatusMs   *int64            `json:"status_ms,omitempty"`
+	Turn       uint64            `json:"turn"`
+	Title      string            `json:"title,omitempty"`
+	Parent     string            `json:"parent,omitempty"`
+	News       uint64            `json:"news"`
+	Seen       uint64            `json:"seen"`
+	Machine    string            `json:"machine,omitempty"`
 }
 
 // Template mirrors an entry from `hc templates --json`.
@@ -70,42 +69,27 @@ type AgentConversation struct {
 	Children  []Terminal    `json:"children"`
 }
 
-// ModelPreset defines a recommended cost-effective agent + model configuration.
-type ModelPreset struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Agent       string `json:"agent"`
-	Model       string `json:"model"`
-	Command     string `json:"command"`
-	Tier        string `json:"tier"` // economy, balanced, expensive
-	Badge       string `json:"badge"`
-	Description string `json:"description"`
-	Recommended bool   `json:"recommended"`
-}
-
-// LaunchRequest describes how to spawn a new coding agent via `hc run --bg`.
+// LaunchRequest describes how to spawn a new terminal or agent via `hc run --bg`.
 type LaunchRequest struct {
-	Name        string `json:"name"`
-	Cwd         string `json:"cwd"`
-	Machine     string `json:"machine"`
-	Template    string `json:"template"`
-	PresetID    string `json:"presetId"`
-	CustomCmd   string `json:"customCmd"`
-	Task        string `json:"task"`
-	ParentAddr  string `json:"parentAddr"`
-	KeepAlive   bool   `json:"keepAlive"`
+	Name       string `json:"name"`
+	Cwd        string `json:"cwd"`
+	Machine    string `json:"machine"`
+	Template   string `json:"template"`
+	Command    string `json:"command"`
+	Task       string `json:"task"`
+	ParentAddr string `json:"parentAddr"`
+	KeepAlive  bool   `json:"keepAlive"`
 }
 
 // ConnectionInfo reports whether live `hc` / `herdr` is available or if Demo Mode is active.
 type ConnectionInfo struct {
-	Mode          string `json:"mode"` // live, demo
-	HCInstalled   bool   `json:"hcInstalled"`
-	HCVersion     string `json:"hcVersion,omitempty"`
-	HerdrInstalled bool  `json:"herdrInstalled"`
-	ServerRunning bool   `json:"serverRunning"`
-	ServerPID     int    `json:"serverPid,omitempty"`
-	Message       string `json:"message,omitempty"`
-	CostGuard     bool   `json:"costGuard"`
+	Mode           string `json:"mode"` // live, demo
+	HCInstalled    bool   `json:"hcInstalled"`
+	HCVersion      string `json:"hcVersion,omitempty"`
+	HerdrInstalled bool   `json:"herdrInstalled"`
+	ServerRunning  bool   `json:"serverRunning"`
+	ServerPID      int    `json:"serverPid,omitempty"`
+	Message        string `json:"message,omitempty"`
 }
 
 // Snapshot is the full state delivered to the frontend on load or refresh.
@@ -114,7 +98,6 @@ type Snapshot struct {
 	Terminals  []Terminal     `json:"terminals"`
 	Machines   []Machine      `json:"machines"`
 	Templates  []Template     `json:"templates"`
-	Presets    []ModelPreset  `json:"presets"`
 }
 
 // StreamEvent is pushed to the frontend whenever agent state or output changes.

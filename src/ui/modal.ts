@@ -3,25 +3,6 @@ import { escapeHtml, state } from "../state";
 export function renderNewAgentModal(): string {
   if (!state.showNewModal || !state.snapshot) return "";
   const snap = state.snapshot;
-  const selectedPreset = state.modalPresetId || "deepseek-4.1-flash";
-
-  const presetCards = snap.presets
-    .map(
-      (p) => `
-        <button
-          type="button"
-          class="preset-option ${p.id === selectedPreset ? "is-selected" : ""}"
-          data-modal-preset="${escapeHtml(p.id)}"
-        >
-          <div class="preset-row-top">
-            <span>${escapeHtml(p.name)}</span>
-            <span class="preset-badge">${escapeHtml(p.badge)}</span>
-          </div>
-          <div class="preset-desc">${escapeHtml(p.command)}</div>
-        </button>
-      `,
-    )
-    .join("");
 
   const machineOptions = snap.machines
     .map(
@@ -30,7 +11,7 @@ export function renderNewAgentModal(): string {
     .join("");
 
   const templateOptions = [
-    `<option value="">不使用模板（直接使用所选省钱模型）</option>`,
+    `<option value="">不使用模板（直接运行下方命令）</option>`,
     ...snap.templates.map(
       (tpl) => `<option value="${escapeHtml(tpl.name)}">${escapeHtml(tpl.name)} — ${escapeHtml(tpl.description)}</option>`,
     ),
@@ -40,21 +21,14 @@ export function renderNewAgentModal(): string {
     <div class="modal-backdrop" id="modal-backdrop">
       <form class="modal-card" id="new-agent-form">
         <div class="modal-head">
-          <h3>${state.modalParentAddr ? `为 ${escapeHtml(state.modalParentAddr)} 派生子智能体` : "新建对话智能体"}</h3>
+          <h3>${state.modalParentAddr ? `为 ${escapeHtml(state.modalParentAddr)} 派生子智能体` : "新建 Herdr 对话"}</h3>
           <button type="button" class="icon-btn" id="btn-close-modal">✕</button>
-        </div>
-
-        <div class="field">
-          <label>选择省钱模型预设（推荐）</label>
-          <div class="preset-grid">
-            ${presetCards}
-          </div>
         </div>
 
         <div class="field-grid">
           <div class="field">
-            <label for="f-name">智能体名称</label>
-            <input id="f-name" name="name" placeholder="例如：reviewer / cb-fix" />
+            <label for="f-name">名称（可选）</label>
+            <input id="f-name" name="name" placeholder="例如：reviewer / worker" />
           </div>
           <div class="field">
             <label for="f-machine">运行主机</label>
@@ -68,29 +42,29 @@ export function renderNewAgentModal(): string {
             <input id="f-cwd" name="cwd" placeholder="~/projects/my-app" value="${escapeHtml(state.conversation?.terminal.cwd || "~/projects/herdr-desktop")}" />
           </div>
           <div class="field">
-            <label for="f-template">Herdr 模板（可选）</label>
+            <label for="f-template">Herdr 模板（hc templates）</label>
             <select id="f-template" name="template">${templateOptions}</select>
           </div>
         </div>
 
         <div class="field">
-          <label for="f-task">首条任务指令（可选）</label>
-          <textarea id="f-task" name="task" rows="3" placeholder="描述你想让该智能体完成的任务，它将在后台启动并立刻开始工作…"></textarea>
+          <label for="f-command">启动命令（未选模板时生效，留空则启动默认 Shell）</label>
+          <input id="f-command" name="command" placeholder="例如：claude / codex / opencode / pi" />
         </div>
 
         <div class="field">
-          <label for="f-custom-cmd">自定义启动命令（可选，受省钱守卫保护）</label>
-          <input id="f-custom-cmd" name="customCmd" placeholder="留空则使用上方所选预设命令" />
+          <label for="f-task">首条任务消息（可选）</label>
+          <textarea id="f-task" name="task" rows="3" placeholder="输入给该智能体的初始任务指令…"></textarea>
         </div>
 
-        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-secondary);">
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-foreground);">
           <input type="checkbox" name="keepAlive" checked />
-          <span>启用 <code>--keep</code> 持久化恢复（进程意外退出后保留会话位）</span>
+          <span>启用 <code>--keep</code> 持久化恢复</span>
         </label>
 
         <div class="modal-actions">
           <button type="button" class="btn-outline" id="btn-cancel-modal">取消</button>
-          <button type="submit" class="primary-btn">启动智能体</button>
+          <button type="submit" class="primary-btn">启动</button>
         </div>
       </form>
     </div>

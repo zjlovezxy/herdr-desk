@@ -1,46 +1,22 @@
 # Herdr Desk
 
-基于 [MyGo](https://mygo.run/zh/docs) (`github.com/egoist/mygo@v1.0.0-beta.6`) 构建的 **Herdr / herdr-core** 对话式桌面客户端，界面体验参考 [Orca](https://github.com/stablyai/orca)，将后台运行的编码智能体（`hc`）呈现为清晰的多轮对话流，而不是原始终端窗格。
+基于 [MyGo](https://mygo.run/zh/docs) (`github.com/egoist/mygo@v1.0.0-beta.6`) 构建的 **Herdr / herdr-core** 对话式桌面客户端，参考 [herdr-app](https://github.com/herdrdev/herdr-app) 的智能体状态模型与 [Orca](https://github.com/stablyai/orca) 的主题系统与对话交互设计。
 
 ## 核心特性
 
-- **对话优先（非终端界面）**：通过 `hc read` + ANSI/OSC 7501 清洗解析，把智能体输出转换为 Markdown、代码块、Diff 高亮与 `<hc from="...">` 子智能体汇报卡片；仅保留可选的只读“查看原文”抽屉用于诊断。
-- **需要你处理（Needs You）队列**：实时订阅 `hc events --json`，自动置顶处于 `blocked`（`permission` / `question` / `auth`）或 `error` 状态的智能体，支持在对话内一键 **批准执行 (`y + enter`)** 或 **拒绝 (`n + enter`)**。
-- **多主机 & 父子智能体编排**：左侧按本机与 SSH 远程主机（`hc machine ls` / `--on`）分组，并以父子层级展示协调者与派生子智能体；右侧检查器支持一键派生子智能体。
-- **内置省钱守卫（Cost Guard）与低成本模型预设**：
-  - `DeepSeek 4.1 Flash` (`opencode --model deepseek-4.1-flash`)
-  - `Qwen 4 35B` (`opencode --model qwen-4-35b`)
-  - `CodeBuddy · HY 4 Flash` (`codebuddy --model hy-4-flash`)
-  - `CodeBuddy · GLM 5.3 Flash` (`codebuddy --model glm-5.3-flash`)
-  - 开启省钱守卫时，自定义命令如包含高价模型（如 Opus / Sonnet / o1 / o3 / GPT-5 等）会被自动拦截提醒。
-- **无缝演示模式**：本机未安装 `hc` 时自动进入可交互 Demo 模式，点击顶部状态胶囊即可随时切换 Live / Demo 模式。
+- **对话优先（非终端界面）**：通过 `hc read` + ANSI/OSC 7501 清洗解析，将智能体输出转换为 Markdown、代码块、Diff 高亮与 `<hc from="...">` 子智能体汇报卡片；仅保留默认收起的只读 `hc read` 诊断抽屉。
+- **严格对齐 Orca 主题模式**：复刻 Orca 的 App-Rail Shell（`--shell-frame` 外框与浮起的圆角 `--chat-canvas` 对话画布）、中性色板（Light / Dark / Auto）及状态语义色（Working 琥珀黄、Needs you 橙色、未读 Done 蓝色、Idle 绿色）。
+- **对齐 herdr-app 智能体视图**：
+  - 左侧支持 **优先级视图（Needs you → Done → Working → Idle）** 与 **按主机分组视图（含父子层级）** 一键切换。
+  - 点开处于 `done` 状态的智能体后自动标记为已读（转为 `idle`），并清理标题中的旋转状态符、展示状态持续时间。
+- **Diff 审查与批注回传**：读取工作区 `git diff`，支持对单个变更文件填写审查意见并一键回传给当前智能体。
+- **零模型绑定**：不预设或限制任何模型，直接通过 `hc templates` 模板、任意 CLI 命令或默认 Shell 启动，并支持 `hc machine add` 纳管远程 SSH 主机。
 
-## 快速开始
-
-### 前置条件
-
-- Go 1.27.3+（项目已在 `go.mod` 中声明 `go 1.27.4` 与 `tool github.com/egoist/mygo/cmd/mygo`）
-- [Bun](https://bun.sh)
-- （实时模式）安装 [herdr-core (`hc`)](https://github.com/herdrdev/herdr-core)：
-  ```bash
-  curl -fsSL https://releases.herdr.dev/core/install.sh | sh
-  ```
-
-### 开发与构建
+## 开发与构建
 
 ```bash
-# 安装前端依赖
 bun install
-
-# 生成 Go -> TypeScript 类型绑定 (src/mygo.ts)
 go tool mygo generate
-
-# 开发模式（热重载 Go + Vite）
 bun run dev
-
-# 构建当前平台桌面安装包（输出到 build/）
 bun run build
-
-# 跨平台打包（无需 cgo）
-go tool mygo build -platform darwin/universal,windows/amd64,linux/amd64
 ```

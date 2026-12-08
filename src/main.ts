@@ -1,4 +1,12 @@
-import { Desk, escapeHtml, events, state, type AddMachineRequest, type LaunchRequest } from "./state";
+import {
+  Desk,
+  escapeHtml,
+  events,
+  markAgentSeen,
+  state,
+  type AddMachineRequest,
+  type LaunchRequest,
+} from "./state";
 import { renderChatPane } from "./ui/chat";
 import { renderInspector } from "./ui/inspector";
 import { renderMachineModal, renderNewAgentModal } from "./ui/modal";
@@ -14,7 +22,7 @@ function showToast(message: string, isError = false) {
   toastTimer = window.setTimeout(() => {
     state.toast = null;
     render();
-  }, 3600);
+  }, 3400);
 }
 
 function applyTheme() {
@@ -53,7 +61,9 @@ async function refreshSnapshot(selectAddr?: string) {
 async function loadConversation(address: string, shouldRender = true) {
   try {
     state.selectedAddress = address;
-    state.conversation = await Desk.getConversation(address);
+    const conv = await Desk.getConversation(address);
+    markAgentSeen(conv.terminal);
+    state.conversation = conv;
     if (state.inspectorTab === "diff") {
       void loadWorkspaceDiff(address, false);
     }
@@ -92,13 +102,11 @@ function scrollTimelineToBottom() {
 function renderTitlebar(): string {
   const conn = state.snapshot?.connection;
   const isLive = conn?.mode === "live";
-  const costGuard = conn?.costGuard ?? true;
 
   return `
     <header class="titlebar">
       <div class="titlebar-left">
         <span class="brand-mark">
-          <span class="brand-dot"></span>
           <span>Herdr Desk</span>
         </span>
         <button
@@ -107,18 +115,15 @@ function renderTitlebar(): string {
           id="btn-toggle-mode"
           title="点击在实时 hc 模式与演示模式间切换"
         >
-          <span>${isLive ? `Live · ${escapeHtml(conn?.hcVersion || "hc")}` : "演示模式 · Demo"}</span>
+          <span>${isLive ? `Live · ${escapeHtml(conn?.hcVersion || "hc")}` : "Demo"}</span>
         </button>
-        <span class="cost-pill ${costGuard ? "" : "is-off"}">
-          ${costGuard ? "省钱模式：DeepSeek 4.1 Flash / Qwen 4 35B / CodeBuddy Flash" : "省钱守卫已关闭"}
-        </span>
       </div>
       <div class="titlebar-right">
-        <button type="button" class="icon-btn" id="btn-cycle-theme" title="切换明暗主题">
-          ${state.theme === "dark" ? "🌙 暗色" : state.theme === "light" ? "☀ 亮色" : "◐ 跟随系统"}
+        <button type="button" class="icon-btn" id="btn-cycle-theme" title="切换 Orca 主题模式（跟随系统 / 暗色 / 亮色）">
+          ${state.theme === "dark" ? "Dark" : state.theme === "light" ? "Light" : "Auto"}
         </button>
         <button type="button" class="icon-btn ${state.showInspector ? "is-active" : ""}" id="btn-toggle-inspector">
-          侧栏检查器
+          检查器
         </button>
       </div>
     </header>
@@ -183,7 +188,16 @@ function bindEvents() {
     render();
   });
 
-  // Sidebar search & new agent
+  // Sidebar sort & search
+  document.querySelectorAll<HTMLElement>("[data-sidebar-sort]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sort = btn.dataset.sidebarSort as "priority" | "grouped";
+      if (!sort) return;
+      state.sidebarSort = sort;
+      render();
+    });
+  });
+
   const searchEl = document.querySelector<HTMLInputElement>("#agent-search");
   searchEl?.addEventListener("input", () => {
     state.searchQuery = searchEl.value;
@@ -195,17 +209,26 @@ function bindEvents() {
     }
   });
 
-  const openModal = (parentAddr = "", presetId = "deepseek-4.1-flash") => {
+  const openModal = (parentAddr = "", prefillTemplate = "") => {
     state.modalParentAddr = parentAddr;
-    state.modalPresetId = presetId;
     state.showNewModal = true;
     render();
+    if (prefillTemplate) {
+      const sel = document.querySelector<HTMLSelectElement>("#f-template");
+      if (sel) sel.value = prefillTemplate;
+    }
   };
 
   document.querySelector("#btn-new-agent")?.addEventListener("click", () => openModal());
   document.querySelector("#btn-empty-new")?.addEventListener("click", () => openModal());
   document.querySelector("#btn-spawn-child")?.addEventListener("click", () => {
-    openModal(state.selectedAddress || "", "deepseek-4.1-flash");
+    openModal(state.selectedAddress || "");
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-quick-template]").forEach((el) => {
+    el.addEventListener("click", () => {
+      openModal(state.selectedAddress || "", el.dataset.quickTemplate || "");
+    });
   });
 
   document.querySelectorAll<HTMLElement>("[data-select-agent]").forEach((el) => {
@@ -213,21 +236,6 @@ function bindEvents() {
       const addr = el.dataset.selectAgent;
       if (addr) void loadConversation(addr);
     });
-  });
-
-  // Quick preset launch from right inspector
-  document.querySelectorAll<HTMLElement>("[data-quick-preset]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const presetId = el.dataset.quickPreset || "deepseek-4.1-flash";
-      openModal(state.selectedAddress || "", presetId);
-    });
-  });
-
-  document.querySelector("#btn-toggle-cost-guard")?.addEventListener("click", async () => {
-    const next = !(state.snapshot?.connection.costGuard ?? true);
-    await Desk.setCostGuard(next);
-    await refreshSnapshot();
-    showToast(next ? "已开启省钱守卫：自动拦截高价模型" : "已关闭省钱守卫，请注意模型费用");
   });
 
   // Chat header & blocked actions
@@ -352,7 +360,7 @@ function bindEvents() {
     }
   });
 
-  // Modal events
+  // New Agent Modal
   const closeModal = () => {
     state.showNewModal = false;
     render();
@@ -363,13 +371,6 @@ function bindEvents() {
     if (e.target === e.currentTarget) closeModal();
   });
 
-  document.querySelectorAll<HTMLElement>("[data-modal-preset]").forEach((el) => {
-    el.addEventListener("click", () => {
-      state.modalPresetId = el.dataset.modalPreset || "deepseek-4.1-flash";
-      render();
-    });
-  });
-
   document.querySelector<HTMLFormElement>("#new-agent-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget as HTMLFormElement);
@@ -378,8 +379,7 @@ function bindEvents() {
       cwd: String(fd.get("cwd") || "").trim(),
       machine: String(fd.get("machine") || "local"),
       template: String(fd.get("template") || ""),
-      presetId: state.modalPresetId,
-      customCmd: String(fd.get("customCmd") || "").trim(),
+      command: String(fd.get("command") || "").trim(),
       task: String(fd.get("task") || "").trim(),
       parentAddr: state.modalParentAddr,
       keepAlive: fd.get("keepAlive") === "on",
@@ -389,16 +389,16 @@ function bindEvents() {
       state.showNewModal = false;
       await refreshSnapshot(term.address);
       scrollTimelineToBottom();
-      showToast(`已启动智能体 ${term.name || term.address}`);
+      showToast(`已启动 ${term.name || term.address}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     }
   });
 
-  // Inspector Tabs (Orchestration / Diff Review / Economy Presets)
+  // Inspector Tabs (Orchestration / Diff Review)
   document.querySelectorAll<HTMLElement>("[data-inspector-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const tab = btn.dataset.inspectorTab as "orchestration" | "diff" | "presets";
+      const tab = btn.dataset.inspectorTab as "orchestration" | "diff";
       if (!tab) return;
       state.inspectorTab = tab;
       if (tab === "diff" && state.selectedAddress) {
@@ -433,45 +433,6 @@ function bindEvents() {
         showToast(err instanceof Error ? err.message : String(err), true);
       }
     });
-  });
-
-  // Editable Economy Presets
-  document.querySelectorAll<HTMLElement>("[data-edit-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.editingPresetId = btn.dataset.editPreset || null;
-      render();
-    });
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-cancel-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.editingPresetId = null;
-      render();
-    });
-  });
-
-  document.querySelectorAll<HTMLFormElement>("[data-save-preset]").forEach((form) => {
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const id = form.dataset.savePreset || "";
-      const cmd = form.querySelector<HTMLInputElement>("input[name=command]")?.value.trim() || "";
-      if (!id || !cmd) return;
-      try {
-        await Desk.savePresetCommand(id, cmd);
-        state.editingPresetId = null;
-        await refreshSnapshot();
-        showToast("已保存预设启动命令");
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err), true);
-      }
-    });
-  });
-
-  document.querySelector("#btn-reset-presets")?.addEventListener("click", async () => {
-    await Desk.resetPresets();
-    state.editingPresetId = null;
-    await refreshSnapshot();
-    showToast("已恢复默认省钱预设命令");
   });
 
   // Add Remote Machine Modal
@@ -519,7 +480,6 @@ window.addEventListener("keydown", (e) => {
   } else if (key === "n") {
     e.preventDefault();
     state.modalParentAddr = "";
-    state.modalPresetId = "deepseek-4.1-flash";
     state.showNewModal = true;
     render();
   } else if (key === "i") {

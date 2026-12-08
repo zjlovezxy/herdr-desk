@@ -22,23 +22,19 @@ type Client struct {
 	hcBin        string
 	herdrBin     string
 	demoMode     bool
-	costGuard    bool
-	presets      *PresetStore
 	demo         *DemoStore
 	sentHistory  map[string][]ChatMessage
 	onEvent      func(StreamEvent)
 	cancelEvents context.CancelFunc
 }
 
-func NewClient(dataDir string, onEvent func(StreamEvent)) *Client {
+func NewClient(onEvent func(StreamEvent)) *Client {
 	hcBin := findBinary("hc")
 	herdrBin := findBinary("herdr")
 	c := &Client{
 		hcBin:       hcBin,
 		herdrBin:    herdrBin,
 		demoMode:    hcBin == "",
-		costGuard:   true,
-		presets:     NewPresetStore(dataDir),
 		sentHistory: make(map[string][]ChatMessage),
 		onEvent:     onEvent,
 	}
@@ -88,25 +84,15 @@ func (c *Client) SetMode(mode string) error {
 	return nil
 }
 
-func (c *Client) SetCostGuard(enabled bool) {
-	c.mu.Lock()
-	c.costGuard = enabled
-	c.mu.Unlock()
-	if c.onEvent != nil {
-		c.onEvent(StreamEvent{Type: "snapshot"})
-	}
-}
-
 func (c *Client) Snapshot() (Snapshot, error) {
 	c.mu.Lock()
 	demoMode := c.demoMode
-	costGuard := c.costGuard
 	hcBin := c.hcBin
 	herdrBin := c.herdrBin
 	c.mu.Unlock()
 
 	if demoMode {
-		snap := c.demo.Snapshot(costGuard, c.presets.List())
+		snap := c.demo.Snapshot()
 		snap.Connection.HCInstalled = hcBin != ""
 		snap.Connection.HerdrInstalled = herdrBin != ""
 		return snap, nil
@@ -116,7 +102,6 @@ func (c *Client) Snapshot() (Snapshot, error) {
 		Mode:           "live",
 		HCInstalled:    true,
 		HerdrInstalled: herdrBin != "",
-		CostGuard:      costGuard,
 	}
 
 	if ver, err := c.runHC("--version"); err == nil {
@@ -145,9 +130,8 @@ func (c *Client) Snapshot() (Snapshot, error) {
 	return Snapshot{
 		Connection: conn,
 		Terminals:  terminals,
-		Machines:  machines,
+		Machines:   machines,
 		Templates:  templates,
-		Presets:    c.presets.List(),
 	}, nil
 }
 
@@ -266,15 +250,7 @@ func (c *Client) Interrupt(addr string) error {
 func (c *Client) Launch(req LaunchRequest) (Terminal, error) {
 	c.mu.Lock()
 	demoMode := c.demoMode
-	costGuard := c.costGuard
 	c.mu.Unlock()
-
-	// Enforce Cost Guard on custom commands if enabled.
-	if costGuard && strings.TrimSpace(req.CustomCmd) != "" {
-		if expensive, label := IsExpensiveCommand(req.CustomCmd); expensive {
-			return Terminal{}, fmt.Errorf("省钱守卫已拦截高价模型（%s）。请优先使用 DeepSeek 4.1 Flash、Qwen 4 35B 或 CodeBuddy (HY 4 Flash / GLM 5.3 Flash)，或在右侧关闭省钱守卫后再试。", label)
-		}
-	}
 
 	if demoMode {
 		return c.demo.Launch(req)
@@ -293,24 +269,13 @@ func (c *Client) Launch(req LaunchRequest) (Terminal, error) {
 	if strings.TrimSpace(req.Machine) != "" && req.Machine != "local" {
 		args = append(args, "--on", strings.TrimSpace(req.Machine))
 	}
-	if req.PresetID != "" {
-		args = append(args, "--label", "model="+req.PresetID)
-	}
 
 	if strings.TrimSpace(req.Template) != "" {
 		args = append(args, strings.TrimSpace(req.Template))
 		if strings.TrimSpace(req.Task) != "" {
 			args = append(args, strings.TrimSpace(req.Task))
 		}
-	} else {
-		cmdStr := strings.TrimSpace(req.CustomCmd)
-		if cmdStr == "" {
-			if preset, ok := c.presets.Find(req.PresetID); ok {
-				cmdStr = preset.Command
-			} else {
-				cmdStr = "opencode --model deepseek-4.1-flash"
-			}
-		}
+	} else if cmdStr := strings.TrimSpace(req.Command); cmdStr != "" {
 		args = append(args, strings.Fields(cmdStr)...)
 		if strings.TrimSpace(req.Task) != "" {
 			args = append(args, strings.TrimSpace(req.Task))
@@ -377,6 +342,74 @@ func (c *Client) PutFile(addr, filePath string) (string, error) {
 	}
 	out, err := c.runHC("put", addr, filePath)
 	return strings.TrimSpace(out), err
+}
+
+func (c *Client) AddMachine(req AddMachineRequest) error {
+	c.mu.Lock()
+	demoMode := c.demoMode
+	c.mu.Unlock()
+	if demoMode {
+		return c.demo.AddMachine(req)
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return errors.New("主机名称不能为空")
+	}
+	args := []string{"machine", "add", name}
+	if strings.TrimSpace(req.Via) != "" {
+		args = append(args, "--via", strings.TrimSpace(req.Via))
+	} else if strings.TrimSpace(req.Host) != "" && strings.TrimSpace(req.Host) != name {
+		args = append(args, strings.TrimSpace(req.Host))
+	}
+	if _, err := c.runHC(args...); err != nil {
+		return err
+	}
+	if c.onEvent != nil {
+		c.onEvent(StreamEvent{Type: "snapshot"})
+	}
+	return nil
+}
+
+func (c *Client) WorkspaceDiff(addr string) (DiffResult, error) {
+	c.mu.Lock()
+	demoMode := c.demoMode
+	c.mu.Unlock()
+	if demoMode {
+		return c.demo.WorkspaceDiff(addr)
+	}
+	rawTerm, err := c.runHC("get", addr, "--json")
+	if err != nil {
+		return DiffResult{}, err
+	}
+	var term Terminal
+	if err := json.Unmarshal([]byte(rawTerm), &term); err != nil {
+		return DiffResult{}, err
+	}
+	enrichTerminal(&term)
+	cwd := term.LastCwd
+	if cwd == "" {
+		cwd = term.Cwd
+	}
+	if cwd == "" {
+		return DiffResult{Message: "该智能体没有工作目录信息"}, nil
+	}
+
+	execBase := []string{"exec"}
+	if term.Machine != "" && term.Machine != "local" {
+		execBase = append(execBase, "--on", term.Machine)
+	}
+	execBase = append(execBase, "--cwd", cwd)
+
+	branch, _ := c.runHC(append(append([]string{}, execBase...), "git", "rev-parse", "--abbrev-ref", "HEAD")...)
+	diffOut, err := c.runHC(append(append([]string{}, execBase...), "git", "diff", "--no-color")...)
+	if err != nil {
+		return DiffResult{Cwd: cwd, Branch: strings.TrimSpace(branch), Message: "当前目录不是 Git 仓库或无权限读取 diff"}, nil
+	}
+	return DiffResult{
+		Cwd:    cwd,
+		Branch: strings.TrimSpace(branch),
+		Files:  parseUnifiedDiff(diffOut),
+	}, nil
 }
 
 func (c *Client) listTerminalsLive() ([]Terminal, error) {
@@ -531,9 +564,6 @@ func enrichTerminal(t *Terminal) {
 			t.Machine = "local"
 		}
 	}
-	if t.ModelPreset == "" && t.Labels != nil {
-		t.ModelPreset = t.Labels["model"]
-	}
 }
 
 func findBinary(name string) string {
@@ -553,94 +583,6 @@ func findBinary(name string) string {
 		}
 	}
 	return ""
-}
-
-func (c *Client) SavePreset(id, command string) error {
-	if err := c.presets.UpdateCommand(id, command); err != nil {
-		return err
-	}
-	if c.onEvent != nil {
-		c.onEvent(StreamEvent{Type: "snapshot"})
-	}
-	return nil
-}
-
-func (c *Client) ResetPresets() error {
-	if err := c.presets.Reset(); err != nil {
-		return err
-	}
-	if c.onEvent != nil {
-		c.onEvent(StreamEvent{Type: "snapshot"})
-	}
-	return nil
-}
-
-func (c *Client) AddMachine(req AddMachineRequest) error {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.AddMachine(req)
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		return errors.New("主机名称不能为空")
-	}
-	args := []string{"machine", "add", name}
-	if strings.TrimSpace(req.Via) != "" {
-		args = append(args, "--via", strings.TrimSpace(req.Via))
-	} else if strings.TrimSpace(req.Host) != "" && strings.TrimSpace(req.Host) != name {
-		args = append(args, strings.TrimSpace(req.Host))
-	}
-	if _, err := c.runHC(args...); err != nil {
-		return err
-	}
-	if c.onEvent != nil {
-		c.onEvent(StreamEvent{Type: "snapshot"})
-	}
-	return nil
-}
-
-func (c *Client) WorkspaceDiff(addr string) (DiffResult, error) {
-	c.mu.Lock()
-	demoMode := c.demoMode
-	c.mu.Unlock()
-	if demoMode {
-		return c.demo.WorkspaceDiff(addr)
-	}
-	rawTerm, err := c.runHC("get", addr, "--json")
-	if err != nil {
-		return DiffResult{}, err
-	}
-	var term Terminal
-	if err := json.Unmarshal([]byte(rawTerm), &term); err != nil {
-		return DiffResult{}, err
-	}
-	enrichTerminal(&term)
-	cwd := term.LastCwd
-	if cwd == "" {
-		cwd = term.Cwd
-	}
-	if cwd == "" {
-		return DiffResult{Message: "该智能体没有工作目录信息"}, nil
-	}
-
-	execBase := []string{"exec"}
-	if term.Machine != "" && term.Machine != "local" {
-		execBase = append(execBase, "--on", term.Machine)
-	}
-	execBase = append(execBase, "--cwd", cwd)
-
-	branch, _ := c.runHC(append(append([]string{}, execBase...), "git", "rev-parse", "--abbrev-ref", "HEAD")...)
-	diffOut, err := c.runHC(append(append([]string{}, execBase...), "git", "diff", "--no-color")...)
-	if err != nil {
-		return DiffResult{Cwd: cwd, Branch: strings.TrimSpace(branch), Message: "当前目录不是 Git 仓库或无权限读取 diff"}, nil
-	}
-	return DiffResult{
-		Cwd:    cwd,
-		Branch: strings.TrimSpace(branch),
-		Files:  parseUnifiedDiff(diffOut),
-	}, nil
 }
 
 func parseUnifiedDiff(raw string) []DiffFile {
@@ -686,4 +628,3 @@ func parseUnifiedDiff(raw string) []DiffFile {
 	}
 	return files
 }
-

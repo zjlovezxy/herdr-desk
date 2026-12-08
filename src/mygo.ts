@@ -34,7 +34,6 @@ export interface ConnectionInfo {
   serverRunning: boolean;
   serverPid?: number;
   message?: string;
-  costGuard: boolean;
 }
 
 export interface DiffFile {
@@ -57,8 +56,7 @@ export interface LaunchRequest {
   cwd: string;
   machine: string;
   template: string;
-  presetId: string;
-  customCmd: string;
+  command: string;
   task: string;
   parentAddr: string;
   keepAlive: boolean;
@@ -71,24 +69,11 @@ export interface Machine {
   local: boolean;
 }
 
-export interface ModelPreset {
-  id: string;
-  name: string;
-  agent: string;
-  model: string;
-  command: string;
-  tier: string;
-  badge: string;
-  description: string;
-  recommended: boolean;
-}
-
 export interface Snapshot {
   connection: ConnectionInfo;
   terminals: Terminal[];
   machines: Machine[];
   templates: Template[];
-  presets: ModelPreset[];
 }
 
 export interface Status {
@@ -134,7 +119,6 @@ export interface Terminal {
   news: number;
   seen: number;
   machine?: string;
-  model_preset?: string;
 }
 
 // ---- Services ----
@@ -147,7 +131,7 @@ export const Desk = {
   close: bind<[], void>("Desk.Close", () => []),
   /** GetConversation returns the parsed conversational timeline and live facts for one agent. */
   getConversation: bind<[string], AgentConversation>("Desk.GetConversation", (address: string) => [address]),
-  /** GetSnapshot returns the current connection state, all agents, machines, templates, and model presets. */
+  /** GetSnapshot returns the current connection state, all agents, machines, and templates. */
   getSnapshot: bind<[], Snapshot>("Desk.GetSnapshot", () => []),
   /** GetWorkspaceDiff returns git diff changes in the selected agent's working directory. */
   getWorkspaceDiff: bind<[string], DiffResult>("Desk.GetWorkspaceDiff", (address: string) => [address]),
@@ -161,16 +145,10 @@ export const Desk = {
   pickAndPutFile: bind<[string], string>("Desk.PickAndPutFile", (address: string) => [address]),
   /** RemoveAgent removes a finished agent from the list (`hc rm`). */
   removeAgent: bind<[string], void>("Desk.RemoveAgent", (address: string) => [address]),
-  /** ResetPresets restores all economy model presets to their default commands. */
-  resetPresets: bind<[], void>("Desk.ResetPresets", () => []),
   /** RespondBlocked approves or denies a blocked permission/question prompt on an agent. */
   respondBlocked: bind<[string, boolean, string], void>("Desk.RespondBlocked", (address: string, approve: boolean, note: string) => [address, approve, note]),
-  /** SavePresetCommand updates and persists the CLI command for a model preset. */
-  savePresetCommand: bind<[string, string], void>("Desk.SavePresetCommand", (id: string, command: string) => [id, command]),
   /** SendMessage sends a conversational message to an agent via `hc send`. */
   sendMessage: bind<[string, string], void>("Desk.SendMessage", (address: string, text: string) => [address, text]),
-  /** SetCostGuard enables or disables Cost Guard protection against expensive models. */
-  setCostGuard: bind<[boolean], void>("Desk.SetCostGuard", (enabled: boolean) => [enabled]),
   /** SetMode switches between "live" (real hc) and "demo" mode. */
   setMode: bind<[string], void>("Desk.SetMode", (mode: string) => [mode]),
 } as const;

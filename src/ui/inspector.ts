@@ -35,9 +35,8 @@ export function renderInspector(): string {
 
   const tabsHtml = `
     <div class="inspector-tabs">
-      <button type="button" class="inspector-tab ${tab === "orchestration" ? "is-active" : ""}" data-inspector-tab="orchestration">编排</button>
+      <button type="button" class="inspector-tab ${tab === "orchestration" ? "is-active" : ""}" data-inspector-tab="orchestration">编排与主机</button>
       <button type="button" class="inspector-tab ${tab === "diff" ? "is-active" : ""}" data-inspector-tab="diff">Diff 审查</button>
-      <button type="button" class="inspector-tab ${tab === "presets" ? "is-active" : ""}" data-inspector-tab="presets">省钱模型</button>
     </div>
   `;
 
@@ -46,7 +45,7 @@ export function renderInspector(): string {
   if (tab === "orchestration") {
     const childrenHtml =
       children.length === 0
-        ? `<div class="preset-desc">当前对话尚未派生子智能体。点击上方“派生子智能体”可并行委派审查或测试任务。</div>`
+        ? `<div class="preset-desc">当前对话尚未派生子智能体。点击顶部“派生子智能体”可并行委派任务。</div>`
         : children
             .map((c) => {
               const st = effectiveState(c);
@@ -57,12 +56,29 @@ export function renderInspector(): string {
                       <span class="status-dot state-${st}"></span>
                       <span>${escapeHtml(displayName(c))}</span>
                     </span>
-                    <span class="agent-addr">${escapeHtml(c.address)}</span>
+                    <span class="meta-chip">${escapeHtml(c.address)}</span>
                   </div>
                   <div class="preset-desc">${escapeHtml(statusLabel(c))} · ${escapeHtml(c.status?.msg || c.title || "")}</div>
                 </button>
               `;
             })
+            .join("");
+
+    const templatesHtml =
+      snap.templates.length === 0
+        ? `<div class="preset-desc">未配置 ~/.config/herdr-core/templates/*.md 模板。</div>`
+        : snap.templates
+            .map(
+              (tpl) => `
+                <button type="button" class="preset-row" data-quick-template="${escapeHtml(tpl.name)}">
+                  <div class="preset-row-top">
+                    <span>${escapeHtml(tpl.name)}</span>
+                    <span class="meta-chip">${escapeHtml(tpl.command || "template")}</span>
+                  </div>
+                  <div class="preset-desc">${escapeHtml(tpl.description)}</div>
+                </button>
+              `,
+            )
             .join("");
 
     const machinesHtml = snap.machines
@@ -73,7 +89,7 @@ export function renderInspector(): string {
               <span class="status-dot ${m.connected ? "state-idle" : "state-finished"}"></span>
               <span>${escapeHtml(m.name)}</span>
             </span>
-            <span class="agent-addr">${escapeHtml(m.local ? "本机" : m.host || "SSH")}</span>
+            <span class="meta-chip">${escapeHtml(m.local ? "本机" : m.host || "SSH")}</span>
           </div>
         `,
       )
@@ -90,7 +106,15 @@ export function renderInspector(): string {
 
       <section class="inspector-card">
         <div class="inspector-card-title">
-          <span>主机与连接 (${snap.connection.mode === "live" ? "LIVE" : "DEMO"})</span>
+          <span>Herdr 模板</span>
+          <span class="section-count">${snap.templates.length}</span>
+        </div>
+        ${templatesHtml}
+      </section>
+
+      <section class="inspector-card">
+        <div class="inspector-card-title">
+          <span>主机 (${snap.connection.mode === "live" ? "LIVE" : "DEMO"})</span>
           <button type="button" class="copy-code-btn" id="btn-open-machine-modal">+ 添加主机</button>
         </div>
         ${machinesHtml}
@@ -101,12 +125,12 @@ export function renderInspector(): string {
         }
       </section>
     `;
-  } else if (tab === "diff") {
+  } else {
     const diff = state.diffResult;
     if (!state.selectedAddress) {
-      bodyHtml = `<div class="preset-desc">请先选择一个智能体以查看其工作区代码变更。</div>`;
+      bodyHtml = `<div class="preset-desc" style="padding:8px;">请先选择一个智能体以查看其工作区代码变更。</div>`;
     } else if (state.diffLoading) {
-      bodyHtml = `<div class="preset-desc">正在读取工作区 Git Diff…</div>`;
+      bodyHtml = `<div class="preset-desc" style="padding:8px;">正在读取工作区 Git Diff…</div>`;
     } else if (!diff || diff.files.length === 0) {
       bodyHtml = `
         <section class="inspector-card">
@@ -125,8 +149,8 @@ export function renderInspector(): string {
               <div class="diff-file-head">
                 <span class="diff-file-path" title="${escapeHtml(f.path)}">${escapeHtml(f.path)}</span>
                 <span class="diff-stats">
-                  <span style="color:var(--emerald)">+${f.additions}</span>
-                  <span style="color:var(--danger)">-${f.deletions}</span>
+                  <span style="color:var(--diff-add-fg)">+${f.additions}</span>
+                  <span style="color:var(--diff-del-fg)">-${f.deletions}</span>
                 </span>
               </div>
               <pre class="diff-file-patch">${renderDiffPatch(f.patch)}</pre>
@@ -150,63 +174,11 @@ export function renderInspector(): string {
             <span>分支：${escapeHtml(diff.branch || "HEAD")}</span>
             <button type="button" class="copy-code-btn" id="btn-refresh-diff">↻ 刷新</button>
           </div>
-          <div class="preset-desc">共 ${diff.files.length} 个变更文件。可直接输入批注并回传给当前智能体修改：</div>
+          <div class="preset-desc">共 ${diff.files.length} 个变更文件，输入批注可直接发回当前智能体：</div>
         </section>
         ${filesHtml}
       `;
     }
-  } else {
-    const presetsHtml = snap.presets
-      .map((p) => {
-        const isEditing = state.editingPresetId === p.id;
-        return `
-          <div class="preset-row" style="gap:5px;">
-            <div class="preset-row-top">
-              <span>${escapeHtml(p.name)}</span>
-              <span class="preset-badge">${escapeHtml(p.badge)}</span>
-            </div>
-            <div class="preset-desc">${escapeHtml(p.description)}</div>
-            ${
-              isEditing
-                ? `
-                  <form class="preset-edit-form" data-save-preset="${escapeHtml(p.id)}">
-                    <input type="text" name="command" class="diff-note-input" value="${escapeHtml(p.command)}" />
-                    <div style="display:flex;gap:6px;margin-top:4px;">
-                      <button type="submit" class="copy-code-btn" style="color:var(--emerald);font-weight:600;">保存</button>
-                      <button type="button" class="copy-code-btn" data-cancel-preset="true">取消</button>
-                    </div>
-                  </form>
-                `
-                : `
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px;">
-                    <code class="inline-code" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.command)}</code>
-                    <div style="display:flex;gap:4px;flex-shrink:0;">
-                      <button type="button" class="copy-code-btn" data-edit-preset="${escapeHtml(p.id)}">改命令</button>
-                      <button type="button" class="copy-code-btn" data-quick-preset="${escapeHtml(p.id)}" style="color:var(--accent);font-weight:600;">启动</button>
-                    </div>
-                  </div>
-                `
-            }
-          </div>
-        `;
-      })
-      .join("");
-
-    bodyHtml = `
-      <section class="inspector-card">
-        <div class="inspector-card-title">
-          <span>省钱守卫</span>
-          <button type="button" class="cost-pill ${snap.connection.costGuard ? "" : "is-off"}" id="btn-toggle-cost-guard">
-            ${snap.connection.costGuard ? "已开启" : "已关闭"}
-          </button>
-        </div>
-        <div class="preset-desc">
-          锁定 DeepSeek 4.1 Flash、Qwen 4 35B 与 CodeBuddy（HY 4 Flash / GLM 5.3 Flash），拦截高价模型命令。可点击“改命令”适配你的本机 CLI。
-        </div>
-        ${presetsHtml}
-        <button type="button" class="btn-outline" id="btn-reset-presets" style="justify-content:center;margin-top:4px;">恢复默认命令</button>
-      </section>
-    `;
   }
 
   return `
